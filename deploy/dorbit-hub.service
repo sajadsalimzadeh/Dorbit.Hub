@@ -1,0 +1,23 @@
+[Unit]
+Description=Dorbit Hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dorbit
+Group=dorbit
+WorkingDirectory=/opt/dorbit
+ExecStart=/opt/dorbit/Dorbit.Hub server start --urls http://127.0.0.1:5080 --data /var/lib/dorbit --public-url https://hub.example.com --trusted-proxy 127.0.0.1
+Restart=on-failure
+RestartSec=3
+StateDirectory=dorbit
+Environment=DOTNET_BUNDLE_EXTRACT_BASE_DIR=/var/lib/dorbit/.net
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/dorbit
+
+[Install]
+WantedBy=multi-user.target

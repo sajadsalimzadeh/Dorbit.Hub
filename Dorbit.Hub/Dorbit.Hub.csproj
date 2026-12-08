@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><StaticWebAssetsEnabled>false</StaticWebAssetsEnabled><PublishIISAssets>false</PublishIISAssets></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Dorbit.Hub.Transport/Dorbit.Hub.Transport.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../Dorbit.Hub.Hosting/Dorbit.Hub.Hosting.csproj" /></ItemGroup>
+  <ItemGroup><PackageReference Include="Yarp.ReverseProxy" Version="2.3.0" /></ItemGroup>
+  <ItemGroup>
+    <Content Remove="wwwroot/**" />
+    <EmbeddedResource Include="wwwroot/**" LogicalName="Dorbit.Hub.wwwroot.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
