@@ -9,8 +9,8 @@ try {
     $stage = Join-Path $output ('.staging-' + [Guid]::NewGuid().ToString('N'))
     $build = Join-Path $stage 'build'
     $targets = @(
-        @('Hub','win-x64','Dorbit.Hub/Dorbit.Hub.csproj','Dorbit.Hub.exe'),
-        @('Hub','linux-x64','Dorbit.Hub/Dorbit.Hub.csproj','Dorbit.Hub')
+        @('Hub','win-x64','src/backend/Dorbit.Hub/Dorbit.Hub.csproj','Dorbit.Hub.exe'),
+        @('Hub','linux-x64','src/backend/Dorbit.Hub/Dorbit.Hub.csproj','Dorbit.Hub')
     )
     $checksums = @()
     foreach ($target in $targets) {
@@ -18,15 +18,14 @@ try {
         dotnet publish $target[2] -c Release -r $target[1] --self-contained true --artifacts-path $build -o $publish -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded -p:DebugSymbols=false -p:PublishIISAssets=false
         if ($LASTEXITCODE -ne 0) { throw "Publish failed: $($target[0]) $($target[1])" }
         $files = @(Get-ChildItem -LiteralPath $publish -File -Recurse)
-        $extra = @($files | Where-Object { $_.FullName -ne (Join-Path $publish $target[3]) -and -not $_.FullName.StartsWith((Join-Path $publish 'third-party') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) })
+        $webRootPrefix = (Join-Path $publish 'wwwroot') + [IO.Path]::DirectorySeparatorChar
+        $extra = @($files | Where-Object { $_.FullName -ne (Join-Path $publish $target[3]) -and $_.FullName -ne (Join-Path $publish 'appsettings.json') -and -not $_.FullName.StartsWith($webRootPrefix, [StringComparison]::OrdinalIgnoreCase) })
         if ($extra.Count -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $publish $target[3]))) {
             throw "Unexpected deployment files in ${publish}: $($extra.Name -join ', ')"
         }
         if (@($files | Where-Object Extension -eq '.dll').Count -ne 0) { throw "Loose DLLs remain in $publish" }
-        if ($target[0] -eq 'ShareUSB') {
-            foreach ($sourceArchive in @('usbipd-win-v5.3.0.zip','usbip-win2-v.0.9.8.1.zip')) {
-                if (-not (Test-Path -LiteralPath (Join-Path $publish "third-party/sources/$sourceArchive"))) { throw "Missing third-party source archive: $sourceArchive" }
-            }
+        foreach ($asset in @('index.html', 'admin.js', 'style.css')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $publish "wwwroot/$asset"))) { throw "Missing panel asset: $asset" }
         }
         $package = Join-Path $output "$($target[1])"
         New-Item -ItemType Directory -Force $package | Out-Null
@@ -34,7 +33,7 @@ try {
         $executable = Join-Path $package $target[3]
         $hash = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()
         $checksums += "$hash  $($target[1])/$($target[3])"
-        Write-Output "Published $($target[0]) $($target[1]): one executable, 0 loose DLLs"
+        Write-Output "Published $($target[0]) $($target[1]): executable, appsettings.json and wwwroot, 0 loose DLLs"
     }
     Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Value $checksums -Encoding ascii
     # Remove only this script's verified, randomly named build staging directory.

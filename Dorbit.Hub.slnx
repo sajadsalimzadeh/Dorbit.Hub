@@ -1,6 +1,6 @@
 <Solution>
-  <Project Path="Dorbit.Hub/Dorbit.Hub.csproj" />
-  <Project Path="Dorbit.Hub.Hosting/Dorbit.Hub.Hosting.csproj" />
-  <Project Path="Dorbit.Hub.Transport/Dorbit.Hub.Transport.csproj" />
+  <Project Path="src/backend/Dorbit.Hub/Dorbit.Hub.csproj" />
+  <Project Path="src/backend/Dorbit.Hub.Hosting/Dorbit.Hub.Hosting.csproj" />
+  <Project Path="src/backend/Dorbit.Hub.Transport/Dorbit.Hub.Transport.csproj" />
   <Project Path="tests/Dorbit.Hub.Tests/Dorbit.Hub.Tests.csproj" />
 </Solution>

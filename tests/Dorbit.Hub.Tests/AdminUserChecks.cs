@@ -8,7 +8,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 internal static class AdminUserChecks
 {
-    private sealed class BodyDetection : IHttpRequestBodyDetectionFeature { public bool CanHaveBody => true; }
+    private sealed class BodyDetection : IHttpRequestBodyDetectionFeature
+    {
+        public bool CanHaveBody => true;
+    }
     public static async Task RunAsync(string directory, Action<bool, string> check)
     {
         var path = Path.Combine(directory, "deletion", "users.json");
@@ -31,11 +34,16 @@ internal static class AdminUserChecks
                 context.Request.ContentType = "application/json";
                 context.Request.ContentLength = bytes.Length;
             }
-            if (cookie is not null) context.Request.Headers.Cookie = cookie;
-            if (csrf is not null) context.Request.Headers["X-CSRF"] = csrf;
-            if (origin is not null) context.Request.Headers.Origin = origin;
-            if (name is not null) context.Request.RouteValues["name"] = name;
+            if (cookie is not null)
+                context.Request.Headers.Cookie = cookie;
+            if (csrf is not null)
+                context.Request.Headers["X-CSRF"] = csrf;
+            if (origin is not null)
+                context.Request.Headers.Origin = origin;
+            if (name is not null)
+                context.Request.RouteValues["name"] = name;
             var endpoint = endpoints.Single(e => e.RoutePattern.RawText == route && e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Contains(method));
+            context.SetEndpoint(endpoint);
             await endpoint.RequestDelegate!(context);
             return context;
         }
@@ -53,8 +61,8 @@ internal static class AdminUserChecks
         using var sessionJson = await System.Text.Json.JsonDocument.ParseAsync(session.Response.Body);
         var csrf = sessionJson.RootElement.GetProperty("csrf").GetString();
         const string createBody = """{"name":"generated-user","maxTunnels":3,"enabled":true}""";
-        check((await Request("/api/users/create", "POST", createBody, cookie: cookie)).Response.StatusCode == 403, "Generated user creation requires CSRF token");
-        var created = await Request("/api/users/create", "POST", createBody, cookie: cookie, csrf: csrf);
+        check((await Request("/api/users", "POST", createBody, cookie: cookie)).Response.StatusCode == 403, "Generated user creation requires CSRF token");
+        var created = await Request("/api/users", "POST", createBody, cookie: cookie, csrf: csrf);
         async Task<string> Password(DefaultHttpContext response)
         {
             response.Response.Body.Position = 0;
@@ -67,9 +75,9 @@ internal static class AdminUserChecks
         check(created.Response.StatusCode == 200 && ValidGeneratedPassword(generatedPassword)
             && users.Authenticate("generated-user", generatedPassword) is { MaxTunnels: 3 }, "Creation generates an alphanumeric password containing lower-case, upper-case and digits");
         check(created.Response.Headers.CacheControl == "no-store" && !File.ReadAllText(path).Contains(generatedPassword), "Generated password response cannot be cached and plaintext is not persisted");
-        check((await Request("/api/users/create", "POST", createBody, cookie: cookie, csrf: csrf)).Response.StatusCode == 409
+        check((await Request("/api/users", "POST", createBody, cookie: cookie, csrf: csrf)).Response.StatusCode == 409
             && users.Authenticate("generated-user", generatedPassword) is not null, "Duplicate creation cannot overwrite an existing account or password");
-        var updated = await Request("/api/users", "POST", """{"name":"generated-user","maxTunnels":4,"enabled":true}""", cookie: cookie, csrf: csrf);
+        var updated = await Request("/api/users/{name}", "PUT", """{"maxTunnels":4,"enabled":true}""", cookie: cookie, csrf: csrf, name: "generated-user");
         check(updated.Response.StatusCode == 200 && users.Authenticate("generated-user", generatedPassword) is { MaxTunnels: 4 }, "Editing user settings without a password preserves the generated credential");
         check((await Request("/api/users/{name}/reset-password", "POST", cookie: cookie, name: "generated-user")).Response.StatusCode == 403, "Password reset requires CSRF token");
         check((await Request("/api/users/{name}/reset-password", "POST", cookie: cookie, csrf: csrf, name: "generated-user", origin: "https://evil.example.com")).Response.StatusCode == 403

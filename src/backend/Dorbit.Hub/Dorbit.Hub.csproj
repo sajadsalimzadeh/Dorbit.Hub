@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><StaticWebAssetsEnabled>false</StaticWebAssetsEnabled><PublishIISAssets>false</PublishIISAssets></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Dorbit.Hub.Transport/Dorbit.Hub.Transport.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../Dorbit.Hub.Hosting/Dorbit.Hub.Hosting.csproj" /></ItemGroup>
+  <ItemGroup><PackageReference Include="Yarp.ReverseProxy" Version="2.3.0" /></ItemGroup>
+  <ItemGroup><PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" /></ItemGroup>
+  <ItemGroup>
+    <Content Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="appsettings.Development.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <Content Update="custom.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrontendSource Include="../../frontend/src/**/*;../../frontend/public/**/*;../../frontend/index.html;../../frontend/package.json;../../frontend/package-lock.json;../../frontend/tsconfig.json;../../frontend/vite.config.ts" />
+  </ItemGroup>
+  <Target Name="RestoreFrontend" Condition="'$(SkipFrontendBuild)' != 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="../../frontend/package-lock.json" Outputs="../../frontend/node_modules/.package-lock.json">
+    <Exec WorkingDirectory="../../frontend" Command="npm ci --no-audit --no-fund" />
+  </Target>
+  <Target Name="BuildFrontend" DependsOnTargets="RestoreFrontend" Condition="'$(SkipFrontendBuild)' != 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(FrontendSource)" Outputs="../../frontend/dist/admin.js;../../frontend/dist/index.html;../../frontend/dist/style.css">
+    <Exec WorkingDirectory="../../frontend" Command="npm run build" />
+  </Target>
+  <Target Name="PrepareFrontend" BeforeTargets="AssignTargetPaths" DependsOnTargets="BuildFrontend" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="!Exists('../../frontend/dist/index.html')" Text="Build src/frontend before building the backend." />
+    <ItemGroup>
+      <FrontendAsset Include="../../frontend/dist/**/*" />
+      <Content Include="@(FrontendAsset)">
+        <Link>wwwroot/%(FrontendAsset.RecursiveDir)%(FrontendAsset.Filename)%(FrontendAsset.Extension)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </Content>
+    </ItemGroup>
+  </Target>
+</Project>

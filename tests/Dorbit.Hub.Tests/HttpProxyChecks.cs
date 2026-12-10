@@ -17,26 +17,41 @@ internal static class HttpProxyChecks
 {
     public static async Task RunAsync(Uri hub, UserStore users, Action<bool, string> check, CancellationToken ct)
     {
-        var builder = WebApplication.CreateSlimBuilder(); builder.WebHost.UseUrls("http://127.0.0.1:0");
-        await using var backend = builder.Build(); backend.UseWebSockets();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var backend = builder.Build();
+        backend.UseWebSockets();
         var releaseStream = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var encoded = new MemoryStream();
-        using (var gzip = new GZipStream(encoded, CompressionMode.Compress, true)) gzip.Write("compressed-origin-body"u8);
+        using (var gzip = new GZipStream(encoded, CompressionMode.Compress, true))
+            gzip.Write("compressed-origin-body"u8);
         var compressed = encoded.ToArray();
         backend.Run(async context =>
         {
             if (context.Request.Path == "/chat/room")
             {
-                if (context.Request.Headers.Authorization != "Bearer upstream-secret") { context.Response.StatusCode = 401; return; }
+                if (context.Request.Headers.Authorization != "Bearer upstream-secret")
+                {
+                    context.Response.StatusCode = 401;
+                    return;
+                }
                 using var socket = await context.WebSockets.AcceptWebSocketAsync("echo-v1");
-                await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { Path = context.Request.Path.Value, Query = context.Request.QueryString.Value,
-                    Cookie = context.Request.Headers.Cookie.ToString(), Custom = context.Request.Headers["X-Custom"].ToString() }).AsMemory(), WebSocketMessageType.Text, true, context.RequestAborted);
+                await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    Path = context.Request.Path.Value,
+                    Query = context.Request.QueryString.Value,
+                    Cookie = context.Request.Headers.Cookie.ToString(),
+                    Custom = context.Request.Headers["X-Custom"].ToString()
+                }).AsMemory(), WebSocketMessageType.Text, true, context.RequestAborted);
                 var buffer = new byte[65536];
                 while (true)
                 {
                     var message = await socket.ReceiveAsync(buffer.AsMemory(), context.RequestAborted);
                     if (message.MessageType == WebSocketMessageType.Close)
-                    { await socket.CloseOutputAsync(socket.CloseStatus ?? WebSocketCloseStatus.NormalClosure, socket.CloseStatusDescription, context.RequestAborted); break; }
+                    {
+                        await socket.CloseOutputAsync(socket.CloseStatus ?? WebSocketCloseStatus.NormalClosure, socket.CloseStatusDescription, context.RequestAborted);
+                        break;
+                    }
                     await socket.SendAsync(buffer.AsMemory(0, message.Count), message.MessageType, message.EndOfMessage, context.RequestAborted);
                 }
                 return;
@@ -44,29 +59,50 @@ internal static class HttpProxyChecks
             if (context.Request.Path == "/stream")
             {
                 context.Response.ContentType = "text/event-stream";
-                await context.Response.WriteAsync("data: first\n\n", context.RequestAborted); await context.Response.Body.FlushAsync(context.RequestAborted);
+                await context.Response.WriteAsync("data: first\n\n", context.RequestAborted);
+                await context.Response.Body.FlushAsync(context.RequestAborted);
                 await releaseStream.Task.WaitAsync(context.RequestAborted);
-                await context.Response.WriteAsync("data: second\n\n", context.RequestAborted); return;
+                await context.Response.WriteAsync("data: second\n\n", context.RequestAborted);
+                return;
             }
             if (context.Request.Path == "/redirect")
-            { context.Response.StatusCode = 307; context.Response.Headers.Location = "/next?q=1"; return; }
+            {
+                context.Response.StatusCode = 307;
+                context.Response.Headers.Location = "/next?q=1";
+                return;
+            }
             if (context.Request.Path == "/failure")
-            { context.Response.StatusCode = 422; await context.Response.WriteAsync("upstream-error", context.RequestAborted); return; }
+            {
+                context.Response.StatusCode = 422;
+                await context.Response.WriteAsync("upstream-error", context.RequestAborted);
+                return;
+            }
             if (context.Request.Path == "/upload")
             {
                 context.Response.ContentType = context.Request.ContentType;
-                await context.Request.Body.CopyToAsync(context.Response.Body, context.RequestAborted); return;
+                await context.Request.Body.CopyToAsync(context.Response.Body, context.RequestAborted);
+                return;
             }
             if (context.Request.Path == "/head")
-            { context.Response.ContentLength = 1234; context.Response.Headers["X-Upstream"] = "head"; return; }
+            {
+                context.Response.ContentLength = 1234;
+                context.Response.Headers["X-Upstream"] = "head";
+                return;
+            }
             if (context.Request.Path == "/compressed")
             {
-                context.Response.Headers.ContentEncoding = "gzip"; context.Response.ContentLength = compressed.Length;
-                await context.Response.Body.WriteAsync(compressed, context.RequestAborted); return;
+                context.Response.Headers.ContentEncoding = "gzip";
+                context.Response.ContentLength = compressed.Length;
+                await context.Response.Body.WriteAsync(compressed, context.RequestAborted);
+                return;
             }
-            using var body = new MemoryStream(); await context.Request.Body.CopyToAsync(body, context.RequestAborted);
+            using var body = new MemoryStream();
+            await context.Request.Body.CopyToAsync(body, context.RequestAborted);
             context.Response.StatusCode = 202;
-            context.Response.Headers.Append("Set-Cookie", "first=1; HttpOnly"); context.Response.Headers.Append("Set-Cookie", "second=2; SameSite=Lax");
+            context.Response.Headers.Append("Set-Cookie", "first=1; HttpOnly");
+            context.Response.Headers.Append("Set-Cookie", "second=2; SameSite=Lax");
+            context.Response.Headers.Append("Set-Cookie", "dorbit-admin=forged; Path=/api; HttpOnly");
+            context.Response.Headers["Clear-Site-Data"] = "\"cookies\"";
             context.Response.Headers["X-Upstream"] = "origin";
             context.Response.Headers.ContentSecurityPolicy = "default-src 'none'";
             await context.Response.WriteAsJsonAsync(new
@@ -84,9 +120,16 @@ internal static class HttpProxyChecks
         var registered = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
         var advertisedBase = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var provider = new ProviderAgent(hub, "http-proxy", "Http-proxy-password-123", new Uri(backend.Urls.Single()).Port)
-        { Authorize = headers => new(headers.ContainsKey("X-Deny") ? 403 : 200),
-            StatusChanged = text => { if (text.StartsWith("ws")) registered.TrySetResult(new Uri(text));
-                if (text.StartsWith("BASE_URL: ")) advertisedBase.TrySetResult(text[10..]); } };
+        {
+            Authorize = headers => new(headers.ContainsKey("X-Deny") ? 403 : 200),
+            StatusChanged = text =>
+            {
+                if (text.StartsWith("ws"))
+                    registered.TrySetResult(new Uri(text));
+                if (text.StartsWith("BASE_URL: "))
+                    advertisedBase.TrySetResult(text[10..]);
+            }
+        };
         var providerTask = provider.RunAsync(stop.Token);
         try
         {
@@ -98,7 +141,8 @@ internal static class HttpProxyChecks
             {
                 using var request = new HttpRequestMessage(new HttpMethod(method), baseUrl + "/api/a%2Fb/%25?q=a%2Bb&q=two&empty=");
                 var bytes = Encoding.UTF8.GetBytes("request-body-" + method + "-سلام");
-                request.Content = new ByteArrayContent(bytes); request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                request.Content = new ByteArrayContent(bytes);
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "upstream-secret");
                 request.Headers.TryAddWithoutValidation("Cookie", "session=example; theme=dark");
                 request.Headers.TryAddWithoutValidation("X-Custom", new[] { "one", "two" });
@@ -113,11 +157,15 @@ internal static class HttpProxyChecks
                     && string.Join(",", headers.GetProperty("x-custom").EnumerateArray().Select(v => v.GetString())).Contains("two")
                     && result.GetProperty("host").GetString() == hub.Authority, $"HTTP {method}: authentication, cookies, custom headers and Host preserved");
                 check(response.Headers.GetValues("Set-Cookie").Count() == 2 && response.Headers.GetValues("X-Upstream").Single() == "origin"
-                    && response.Headers.GetValues("Content-Security-Policy").Single() == "default-src 'none'", $"HTTP {method}: response headers and separate cookies preserved");
+                    && response.Headers.GetValues("Content-Security-Policy").Contains("default-src 'none'")
+                    && !response.Headers.Contains("Clear-Site-Data")
+                    && response.Headers.GetValues("Content-Security-Policy").Any(value => value.StartsWith("sandbox ", StringComparison.Ordinal)),
+                    $"HTTP {method}: upstream CSP, origin sandbox and separate cookies preserved");
             }
             foreach (var suffix in new[] { "", "/", "?root=1" })
             {
-                using var root = await http.GetAsync(baseUrl + suffix, ct); var result = await root.Content.ReadFromJsonAsync<JsonElement>(ct);
+                using var root = await http.GetAsync(baseUrl + suffix, ct);
+                var result = await root.Content.ReadFromJsonAsync<JsonElement>(ct);
                 check(result.GetProperty("target").GetString() == (suffix == "?root=1" ? "/?root=1" : "/"), "BASE_URL root forwarded: " + suffix);
             }
             using (var request = new HttpRequestMessage(HttpMethod.Head, baseUrl + "/head"))
@@ -131,7 +179,8 @@ internal static class HttpProxyChecks
                 check(response.Content.Headers.ContentEncoding.Single() == "gzip" && (await response.Content.ReadAsByteArrayAsync(ct)).SequenceEqual(compressed), "Compressed response and Content-Encoding forwarded unchanged");
             using (var request = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/forbidden"))
             {
-                request.Headers.Add("X-Deny", "yes"); using var response = await http.SendAsync(request, ct);
+                request.Headers.Add("X-Deny", "yes");
+                using var response = await http.SendAsync(request, ct);
                 check(response.StatusCode == HttpStatusCode.Forbidden, "Provider application policy also protects HTTP requests");
             }
             var upload = RandomNumberGenerator.GetBytes(2 * 1024 * 1024 + 7);
@@ -140,7 +189,8 @@ internal static class HttpProxyChecks
                 check(response.IsSuccessStatusCode && (await response.Content.ReadAsByteArrayAsync(ct)).SequenceEqual(upload), "Upload larger than admin's 16 KiB limit streams intact");
             using (var multipart = new MultipartFormDataContent())
             {
-                multipart.Add(new StringContent("form-value"), "field"); multipart.Add(new ByteArrayContent(new byte[] { 0, 255, 10 }), "file", "test.bin");
+                multipart.Add(new StringContent("form-value"), "field");
+                multipart.Add(new ByteArrayContent(new byte[] { 0, 255, 10 }), "file", "test.bin");
                 var expected = await multipart.ReadAsByteArrayAsync(ct);
                 using var response = await http.PostAsync(baseUrl + "/upload", multipart, ct);
                 check((await response.Content.ReadAsByteArrayAsync(ct)).SequenceEqual(expected)
@@ -156,7 +206,9 @@ internal static class HttpProxyChecks
             using (var ws = new ClientWebSocket())
             {
                 ws.Options.AddSubProtocol("echo-v1");
-                ws.Options.SetRequestHeader("Authorization", "Bearer upstream-secret"); ws.Options.SetRequestHeader("Cookie", "session=ws"); ws.Options.SetRequestHeader("X-Custom", "websocket-header");
+                ws.Options.SetRequestHeader("Authorization", "Bearer upstream-secret");
+                ws.Options.SetRequestHeader("Cookie", "session=ws");
+                ws.Options.SetRequestHeader("X-Custom", "websocket-header");
                 await ws.ConnectAsync(new Uri(socketAddress + "/chat/room?q=a%2Bb"), ct);
                 var greeting = JsonSerializer.Deserialize<JsonElement>(await ReadMessage(ws, ct));
                 check(ws.SubProtocol == "echo-v1" && greeting.GetProperty("Path").GetString() == "/chat/room"
@@ -177,26 +229,40 @@ internal static class HttpProxyChecks
             }
             using (var denied = new ClientWebSocket())
             {
-                denied.Options.CollectHttpResponseDetails = true; denied.Options.AddSubProtocol("echo-v1");
-                try { await denied.ConnectAsync(new Uri(socketAddress + "/chat/room"), ct); throw new Exception("Upstream authorization bypass"); }
+                denied.Options.CollectHttpResponseDetails = true;
+                denied.Options.AddSubProtocol("echo-v1");
+                try
+                {
+                    await denied.ConnectAsync(new Uri(socketAddress + "/chat/room"), ct);
+                    throw new Exception("Upstream authorization bypass");
+                }
                 catch (WebSocketException) { check(denied.HttpStatusCode == HttpStatusCode.Unauthorized, "Upstream rejects WebSocket before public upgrade"); }
             }
         }
         finally
         {
-            releaseStream.TrySetResult(); await stop.CancelAsync();
-            try { await providerTask; } catch (OperationCanceledException) { }
+            releaseStream.TrySetResult();
+            await stop.CancelAsync();
+            try
+            {
+                await providerTask;
+            }
+            catch (OperationCanceledException) { }
             await backend.StopAsync(ct);
         }
     }
     private static async Task<byte[]> ReadMessage(WebSocket socket, CancellationToken ct)
     {
-        using var result = new MemoryStream(); var bytes = new byte[65536];
+        using var result = new MemoryStream();
+        var bytes = new byte[65536];
         while (true)
         {
             var message = await socket.ReceiveAsync(bytes.AsMemory(), ct);
-            if (message.MessageType == WebSocketMessageType.Close) throw new IOException("Unexpected close.");
-            result.Write(bytes, 0, message.Count); if (message.EndOfMessage) return result.ToArray();
+            if (message.MessageType == WebSocketMessageType.Close)
+                throw new IOException("Unexpected close.");
+            result.Write(bytes, 0, message.Count);
+            if (message.EndOfMessage)
+                return result.ToArray();
         }
     }
 }
